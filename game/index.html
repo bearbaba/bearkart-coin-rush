@@ -63,7 +63,7 @@ function nearestS(x,y,hint){
 }
 
 /* ---------------- world dressing ---------------- */
-let trees=[],flowers=[],coins=[],pads=[],oils=[];
+let trees=[],flowers=[],coins=[],pads=[],oils=[],items=[],cones=[];
 function scatter(){
   trees=[];flowers=[];
   for(let i=0;i<260;i++){
@@ -74,13 +74,41 @@ function scatter(){
   for(let i=0;i<420;i++)flowers.push({x:(rnd(i,11)-0.5)*3400,y:(rnd(i,12)-0.5)*3000,c:['#ffd23f','#ff8fab','#ffffff','#c77dff'][i%4]});
 }
 function roughS(x,y){let best=0,bd=1e18;for(let i=0;i<pts.length;i+=6){const d=dist2(x,y,pts[i][0],pts[i][1]);if(d<bd){bd=d;best=cum[i]}}return best}
+/* Spawn validation: a pickup is only placed where a kart can actually reach it —
+   on the road (inside ROAD_HALF minus margin), clear of trees/rocks, oil and cones,
+   and not stacked on another pickup. Invalid candidates slide along the road normal
+   toward the centreline, then along the track, until a valid spot is found. */
+function roadDist(x,y){return nearestS(x,y,roughS(x,y)).d}
+function spotValid(x,y,clear){
+  if(roadDist(x,y)>ROAD_HALF-26)return false;
+  for(const t of trees)if(dist2(x,y,t.x,t.y)<(clear+34*t.s)**2)return false;
+  for(const o of oils)if(dist2(x,y,o.x,o.y)<(clear+o.r*0.7)**2)return false;
+  for(const c of cones)if(dist2(x,y,c.x,c.y)<(clear+26)**2)return false;
+  for(const c of coins)if(dist2(x,y,c.x,c.y)<52*52)return false;
+  for(const it of items)if(dist2(x,y,it.x,it.y)<70*70)return false;
+  return true;
+}
+function validatedSpot(s,off,clear=30){
+  for(let ds=0;ds<=640;ds+=40)for(const sgn of ds?[1,-1]:[1]){
+    const p=pointAt(s+ds*sgn),nx=-Math.sin(p.ang),ny=Math.cos(p.ang);
+    for(const o of [off,off*0.6,off*0.3,0,-off*0.3,-off*0.6,-off]){
+      const x=p.x+nx*o,y=p.y+ny*o;
+      if(spotValid(x,y,clear))return {x,y,s:s+ds*sgn};
+    }
+  }
+  const p=pointAt(s);return {x:p.x,y:p.y,s}; // centreline fallback is always reachable
+}
 function placePickups(){
-  coins=[];pads=[];oils=[];
-  for(let s=260;s<trackLen;s+=215){
-    const p=pointAt(s),off=Math.sin(s*0.004)*62;
-    const nx=-Math.sin(p.ang),ny=Math.cos(p.ang);
-    coins.push({x:p.x+nx*off,y:p.y+ny*off,s,taken:0,big:false});
-    if(Math.floor(s/215)%6===3)coins.push({x:p.x-nx*off*1.25,y:p.y-ny*off*1.25,s,taken:0,big:true});
+  coins=[];pads=[];oils=[];items=[];cones=[];
+  // cones first so coins/items validate against them: slalom pairs near the edges
+  for(let s=980;s<trackLen;s+=1420){
+    const p=pointAt(s),nx=-Math.sin(p.ang),ny=Math.cos(p.ang);
+    const side=Math.floor(s/1420)%2?1:-1;
+    for(const [ds,off] of [[0,side*66],[150,-side*66],[300,side*40]]){
+      const q=pointAt(s+ds);
+      cones.push({x:q.x-Math.sin(q.ang)*off,y:q.y+Math.cos(q.ang)*off,s:s+ds,
+        hit:0,vx:0,vy:0,rot:0,ox:0,oy:0});
+    }
   }
   for(let s=700;s<trackLen;s+=1150){
     const p=pointAt(s),off=(Math.floor(s/1150)%2?42:-42);
@@ -90,26 +118,44 @@ function placePickups(){
     const p=pointAt(s),off=(Math.floor(s/1500)%2?-52:52);
     oils.push({x:p.x-Math.sin(p.ang)*off,y:p.y+Math.cos(p.ang)*off,s,r:44});
   }
+  for(let s=260;s<trackLen;s+=215){
+    const off=Math.sin(s*0.004)*62;
+    const spot=validatedSpot(s,off);
+    coins.push({x:spot.x,y:spot.y,hx:spot.x,hy:spot.y,s:spot.s,taken:0,big:false,ok:true});
+    if(Math.floor(s/215)%6===3){
+      const big=validatedSpot(s+90,-off*1.25,36);
+      coins.push({x:big.x,y:big.y,hx:big.x,hy:big.y,s:big.s,taken:0,big:true,ok:true});
+    }
+  }
+  // item pickups alternate magnet / double, validated like coins
+  let k=0;
+  for(let s=1500;s<trackLen;s+=1750,k++){
+    const spot=validatedSpot(s,(k%2?48:-48),38);
+    items.push({x:spot.x,y:spot.y,s:spot.s,kind:k%2?'double':'magnet',taken:0,ok:true});
+  }
 }
+function coinsLeft(){return coins.filter(c=>c.ok&&c.taken<=raceT).length}
 
 /* ---------------- racers ---------------- */
 const RIVALS=[
-  {name:'Foxy',color:'#ff7b33',fur:'#e8641e',skill:0.965},
-  {name:'Panda',color:'#38b6ff',fur:'#f4f4f4',skill:0.94},
-  {name:'Bunny',color:'#ff5d8f',fur:'#e8d8f0',skill:0.915},
+  {name:'Foxy',color:'#ff7b33',fur:'#e8641e',skill:0.96},
+  {name:'Panda',color:'#38b6ff',fur:'#f4f4f4',skill:0.935},
+  {name:'Bunny',color:'#ff5d8f',fur:'#e8d8f0',skill:0.91},
 ];
 let player,ais=[],state='title',timeLeft=60,raceT=0,countT=0,msg='',msgT=0,shake=0;
 let particles=[],floaters=[];
 function reset(){
   const start=pointAt(0);
-  player={x:start.x,y:start.y-0,ang:start.ang,vx:0,vy:0,s:0,coins:0,boost:0,spin:0,steer:0,name:'BEAR',color:'#ffd23f',fur:'#8a5a33'};
+  player={x:start.x,y:start.y-0,ang:start.ang,vx:0,vy:0,s:0,coins:0,boost:0,spin:0,steer:0,magnet:0,double:0,name:'BEAR',color:'#ffd23f',fur:'#8a5a33'};
   const offs=[-58,58,0];
   ais=RIVALS.map((r,i)=>{
     const s=-130-i*95,p=pointAt(s);
-    return {...r,dist:s,x:p.x-Math.sin(p.ang)*offs[i],y:p.y+Math.cos(p.ang)*offs[i],
-      ang:p.ang,off:offs[i],speed:0,coins:0,boost:0,spin:0,steer:0,wob:rnd(i,5)*TAU};
+    return {...r,idx:i,dist:s,x:p.x-Math.sin(p.ang)*offs[i],y:p.y+Math.cos(p.ang)*offs[i],
+      ang:p.ang,off:offs[i],speed:0,coins:0,boost:0,spin:0,steer:0,magnet:0,double:0,wob:rnd(i,5)*TAU};
   });
-  for(const c of coins)c.taken=0;
+  for(const c of coins){c.taken=0;c.x=c.hx;c.y=c.hy}
+  for(const it of items)it.taken=0;
+  for(const c of cones){c.hit=0;c.ox=0;c.oy=0;c.vx=0;c.vy=0;c.rot=0}
   particles=[];floaters=[];timeLeft=60;raceT=0;msg='';msgT=0;
 }
 function standings(){
@@ -164,6 +210,8 @@ const sfx={
   boost:()=>beep(280,0.4,'sawtooth',0.13,850),
   oil:()=>beep(700,0.5,'sine',0.14,-520),
   bump:()=>beep(105,0.16,'triangle',0.2,-45),
+  cone:()=>{beep(180,0.12,'square',0.16,-90);setTimeout(()=>beep(90,0.18,'triangle',0.18,-30),40)},
+  item:()=>{[660,880,1320].forEach((f,i)=>setTimeout(()=>beep(f,0.13,'square',0.11),i*70))},
   count:()=>beep(440,0.13,'square',0.11),go:()=>beep(880,0.45,'square',0.15),
   end:win=>{(win?[523,659,784,1046]:[392,330,262]).forEach((f,i)=>setTimeout(()=>beep(f,0.28,'triangle',0.16),i*150))}
 };
@@ -180,11 +228,23 @@ function floater(x,y,text,color='#ffd23f'){floaters.push({x,y,text,color,life:1}
 function collect(r,isPlayer){
   for(const c of coins){
     if(c.taken>raceT)continue;
-    if(dist2(r.x,r.y,c.x,c.y)<(c.big?52:44)**2&&(isPlayer||rnd(c.s,Math.round(r.skill*100))<0.34)){
-      c.taken=raceT+12;const v=c.big?5:1;r.coins+=v;
+    if(dist2(r.x,r.y,c.x,c.y)<((c.big?52:44)*(isPlayer?1:0.85))**2&&(isPlayer||rnd(c.s+Math.floor(raceT/12)*7919+(r.idx||0)*104729,Math.round(r.skill*100))<(c.big?0.40:0.58))){
+      c.taken=raceT+12;c.x=c.hx;c.y=c.hy;const v=(c.big?5:1)*(r.double>0?2:1);r.coins+=v;
       burst(c.x,c.y,'#ffd23f',c.big?22:10,c.big?260:170);
-      floater(c.x,c.y-34,'+'+v+(c.big?' BIG!':''),isPlayer?'#ffd23f':'#ffffff');
+      floater(c.x,c.y-34,'+'+v+(c.big?' BIG!':'')+(r.double>0?' ×2':''),isPlayer?'#ffd23f':'#ffffff');
       if(isPlayer)sfx.coin(c.big);
+    }
+  }
+}
+function pickItems(r,isPlayer){
+  for(const it of items){
+    if(it.taken>raceT)continue;
+    if(dist2(r.x,r.y,it.x,it.y)<52*52){
+      it.taken=raceT+14;
+      if(it.kind==='magnet')r.magnet=6;else r.double=8;
+      burst(it.x,it.y,it.kind==='magnet'?'#ff5d8f':'#c77dff',22,280);
+      floater(it.x,it.y-40,it.kind==='magnet'?'🧲 MAGNET!':'✖2 DOUBLE!',it.kind==='magnet'?'#ff8fab':'#e0aaff');
+      if(isPlayer){sfx.item();showMsg(it.kind==='magnet'?'🧲 COIN MAGNET!':'✖2 DOUBLE COINS!')}
     }
   }
 }
@@ -197,6 +257,8 @@ function hazards(r,isPlayer,dt){
     if(isPlayer){sfx.oil();showMsg('OIL SLICK!');shake=0.3}}
   if(r.boost>0)r.boost-=dt;
   if(r.spin>0)r.spin-=dt;
+  if(r.magnet>0)r.magnet-=dt;
+  if(r.double>0)r.double-=dt;
 }
 function update(dt){
   if(msgT>0)msgT-=dt;
@@ -243,7 +305,29 @@ function update(dt){
     particles.push({x:player.x,y:player.y,vx:-player.vx*0.2+(Math.random()-0.5)*90,vy:-player.vy*0.2+(Math.random()-0.5)*90,life:0.5,color:'#7fbf5a',r:5});
   if(player.boost>0&&Math.random()<dt*60)
     particles.push({x:player.x-fwdX*42,y:player.y-fwdY*42,vx:-fwdX*220,vy:-fwdY*220,life:0.34,color:'#38e1ff',r:7});
-  hazards(player,true,dt);collect(player,true);
+  hazards(player,true,dt);pickItems(player,true);
+  // magnet: nearby untaken coins stream toward the kart
+  if(player.magnet>0)for(const c of coins){
+    if(c.taken>raceT)continue;
+    const d2=dist2(player.x,player.y,c.x,c.y);
+    if(d2<280*280&&d2>30*30){const d=Math.sqrt(d2),pull=620*dt;
+      c.x+=(player.x-c.x)/d*pull;c.y+=(player.y-c.y)/d*pull;}
+  }
+  collect(player,true);
+  if(player.magnet<=0)for(const c of coins){
+    if(c.taken>raceT)continue;
+    c.x=lerp(c.x,c.hx,Math.min(1,dt*2.2));c.y=lerp(c.y,c.hy,Math.min(1,dt*2.2));
+  }
+  // cones: clipping one knocks it flying, scrubs speed, shakes the screen
+  for(const c of cones){
+    if(c.hit>0){c.ox+=c.vx*dt;c.oy+=c.vy*dt;c.vx*=Math.pow(0.12,dt);c.vy*=Math.pow(0.12,dt);c.rot+=dt*9;c.hit-=dt;continue}
+    if(dist2(player.x,player.y,c.x,c.y)<46*46&&Math.abs(fSpeed)>60){
+      c.hit=2.6;c.vx=player.vx*0.85+(Math.random()-0.5)*160;c.vy=player.vy*0.85+(Math.random()-0.5)*160;
+      player.vx*=0.68;player.vy*=0.68;shake=Math.max(shake,0.34);
+      burst(c.x,c.y,'#ff7b33',16,240);floater(c.x,c.y-36,'CONE!','#ff9f1c');
+      sfx.cone();showMsg('💥 CONE! SPEED LOST');
+    }
+  }
   /* AI rivals follow the spline, hunting coin lines */
   for(const a of ais){
     a.wob+=dt*0.55;
@@ -260,7 +344,7 @@ function update(dt){
     const curve=Math.abs(angDiff(ahead.ang,here.ang));
     let top=492*a.skill*(1-clamp(curve*0.55,0,0.34));
     const gap=player.coins-a.coins;               // mild rubber-band on score
-    top*=clamp(1+gap*0.006,0.94,1.06);
+    top*=clamp(1+gap*0.003,0.97,1.03);
     if(a.spin>0)top*=0.22;
     if(a.boost>0)top*=1.42;
     a.speed=lerp(a.speed,top,Math.min(1,dt*(a.speed<top?0.5:1.6)));
@@ -268,7 +352,7 @@ function update(dt){
     const p=pointAt(a.dist);
     a.x=p.x-Math.sin(p.ang)*a.off;a.y=p.y+Math.cos(p.ang)*a.off;
     a.steer=clamp(angDiff(p.ang,a.ang)*2.2,-1,1);a.ang=p.ang;
-    hazards(a,false,dt);collect(a,false);
+    hazards(a,false,dt);pickItems(a,false);collect(a,false);
     // kart-to-kart bump
     if(dist2(a.x,a.y,player.x,player.y)<62*62){
       const dx=player.x-a.x,dy=player.y-a.y,d=Math.hypot(dx,dy)||1;
@@ -414,6 +498,29 @@ function drawPickups(){
     ctx.fillStyle='#c9fbff';
     for(const o of[-24,8]){ctx.beginPath();ctx.moveTo(o-14,-26);ctx.lineTo(o+20,0);ctx.lineTo(o-14,26);ctx.lineTo(o-2,0);ctx.closePath();ctx.fill()}
     ctx.restore();}
+  for(const c of cones){const cx=c.x+c.ox,cy=c.y+c.oy;if(!inView(cx,cy,80))continue;
+    ctx.save();ctx.translate(cx,cy);if(c.hit>0)ctx.rotate(c.rot);
+    ctx.fillStyle='rgba(0,0,0,0.25)';ctx.beginPath();ctx.ellipse(3,14,20,7,0,0,TAU);ctx.fill();
+    ctx.fillStyle='#e85d04';roundRect(-17,8,34,9,3);ctx.fill();
+    ctx.beginPath();ctx.moveTo(-13,10);ctx.lineTo(0,-24);ctx.lineTo(13,10);ctx.closePath();ctx.fill();
+    ctx.fillStyle='#fff';ctx.beginPath();ctx.moveTo(-8.5,-2);ctx.lineTo(8.5,-2);ctx.lineTo(5.5,-12);ctx.lineTo(-5.5,-12);ctx.closePath();ctx.fill();
+    ctx.fillStyle='#ff9f1c';ctx.beginPath();ctx.arc(0,-24,4.5,0,TAU);ctx.fill();
+    ctx.restore();}
+  for(const it of items){
+    if(it.taken>raceT||!inView(it.x,it.y,90))continue;
+    const bob=Math.sin(raceT*4.6+it.s*0.03)*5,pulse=1+Math.sin(raceT*6+it.s)*0.08;
+    ctx.save();ctx.translate(it.x,it.y+bob);ctx.scale(pulse,pulse);
+    ctx.fillStyle='rgba(0,0,0,0.25)';ctx.beginPath();ctx.ellipse(0,30-bob,26,8,0,0,TAU);ctx.fill();
+    const col=it.kind==='magnet'?'#ff5d8f':'#9d4edd';
+    ctx.strokeStyle=col;ctx.lineWidth=3.5;
+    ctx.beginPath();ctx.arc(0,0,34+Math.sin(raceT*6+it.s)*3,0,TAU);ctx.stroke();
+    const g=ctx.createRadialGradient(-9,-11,4,0,0,30);
+    g.addColorStop(0,'#ffffff');g.addColorStop(0.45,col);g.addColorStop(1,shade(col.startsWith('#')?col:'#9d4edd',-46));
+    ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,0,27,0,TAU);ctx.fill();
+    ctx.strokeStyle='rgba(255,255,255,0.9)';ctx.lineWidth=2.5;ctx.stroke();
+    ctx.font='900 27px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillText(it.kind==='magnet'?'🧲':'×2',0,2);
+    ctx.restore();}
   for(const c of coins){
     if(c.taken>raceT||!inView(c.x,c.y,90))continue;
     const r=c.big?27:17,bob=Math.sin(raceT*4+c.s*0.05)*4,sq=Math.abs(Math.cos(raceT*3.2+c.s*0.04))*0.75+0.25;
@@ -432,6 +539,21 @@ function drawPickups(){
 }
 /* kart + driver, top-down 2.5D with drop shadow and squash */
 function drawKart(r,isPlayer){
+  if(isPlayer&&(state==='race'||state==='count')){
+    // pulsing ground ring + bouncing green arrow so the player kart pops off the track
+    const pulse=1+Math.sin(raceT*7)*0.07;
+    ctx.save();ctx.translate(r.x,r.y);
+    ctx.strokeStyle='rgba(6,214,160,0.95)';ctx.lineWidth=6;
+    ctx.beginPath();ctx.ellipse(0,8,66*pulse,42*pulse,r.ang,0,TAU);ctx.stroke();
+    ctx.strokeStyle='rgba(255,255,255,0.9)';ctx.lineWidth=2.5;
+    ctx.beginPath();ctx.ellipse(0,8,74*pulse,48*pulse,r.ang,0,TAU);ctx.stroke();
+    const bobY=-118+Math.sin(raceT*6)*9;
+    ctx.fillStyle='#06d6a0';ctx.strokeStyle='#04382b';ctx.lineWidth=3;
+    ctx.beginPath();ctx.moveTo(0,bobY+34);ctx.lineTo(-21,bobY+2);ctx.lineTo(-8,bobY+2);
+    ctx.lineTo(-8,bobY-24);ctx.lineTo(8,bobY-24);ctx.lineTo(8,bobY+2);ctx.lineTo(21,bobY+2);
+    ctx.closePath();ctx.fill();ctx.stroke();
+    ctx.restore();
+  }
   ctx.save();ctx.translate(r.x,r.y);
   ctx.fillStyle='rgba(0,0,0,0.28)';ctx.beginPath();ctx.ellipse(7,13,52,30,r.ang,0,TAU);ctx.fill();
   ctx.rotate(r.ang);
@@ -458,7 +580,8 @@ function drawKart(r,isPlayer){
   ctx.moveTo(52,0);ctx.quadraticCurveTo(50,-26,22,-31);ctx.lineTo(-26,-33);
   ctx.quadraticCurveTo(-48,-30,-48,0);ctx.quadraticCurveTo(-48,30,-26,33);
   ctx.lineTo(22,31);ctx.quadraticCurveTo(50,26,52,0);ctx.fill();
-  ctx.strokeStyle=shade(r.color,-60);ctx.lineWidth=3;ctx.stroke();
+  ctx.strokeStyle=isPlayer?'#ffffff':shade(r.color,-60);ctx.lineWidth=isPlayer?7:3;ctx.stroke();
+  if(isPlayer){ctx.strokeStyle='#06d6a0';ctx.lineWidth=3;ctx.stroke()}
   // nose stripe + number roundel
   ctx.fillStyle='rgba(255,255,255,0.9)';
   ctx.beginPath();ctx.moveTo(52,0);ctx.quadraticCurveTo(40,-13,24,-14);ctx.lineTo(24,14);ctx.quadraticCurveTo(40,13,52,0);ctx.fill();
@@ -558,11 +681,19 @@ function drawHUD(){
   ctx.fillStyle='#fff';ctx.font='900 30px system-ui';
   ctx.fillText('⏱ '+Math.ceil(timeLeft)+'s',W/2,16);
   // player coins + rank
-  panel(16,12,212,84);
+  panel(16,12,238,84);
   ctx.textAlign='left';ctx.fillStyle='#ffd23f';ctx.font='900 40px system-ui';
   ctx.fillText('🪙 '+player.coins,32,20);
   ctx.fillStyle='#fff';ctx.font='800 18px system-ui';
   ctx.fillText('RANK '+playerRank()+' / 4',34,66);
+  ctx.font='700 14px system-ui';ctx.fillStyle='rgba(255,255,255,0.85)';
+  ctx.fillText('· '+coinsLeft()+' on track',128,66);
+  const act=[];
+  if(player.magnet>0)act.push('🧲 '+player.magnet.toFixed(0)+'s');
+  if(player.double>0)act.push('✖2 '+player.double.toFixed(0)+'s');
+  if(player.boost>0)act.push('🚀 BOOST');
+  if(act.length){panel(16,104,238,38);ctx.fillStyle='#ffe9a8';ctx.font='900 19px system-ui';
+    ctx.fillText(act.join('   '),32,112);}
   // standings
   const st=standings(),pw=212,ph=34+st.length*27;
   panel(W-pw-16,12,pw,ph);
@@ -615,16 +746,31 @@ function drawTitle(){
   ctx.fillStyle='#04382b';ctx.font='900 29px system-ui';ctx.textBaseline='middle';
   ctx.fillText('▶  START RUSH',W/2,H*0.52+34);ctx.restore();
   ctx.fillStyle='rgba(255,255,255,0.94)';ctx.font='600 17px system-ui';ctx.textBaseline='alphabetic';
-  ctx.fillText('↑ drive · ←→ steer · blue pads boost · avoid oil',W/2,H*0.52+112);
+  ctx.fillText('↑ drive · ←→ steer · blue pads boost · 🧲 magnet · ×2 double · avoid oil & cones',W/2,H*0.52+112);
   ctx.fillText('ENTER / tap to play · big coins = 5',W/2,H*0.52+140);
 }
 function drawCount(){
   const n=Math.ceil(countT);ctx.textAlign='center';ctx.textBaseline='middle';
-  for(let i=0;i<3;i++){ctx.fillStyle=i<4-n?'#e63946':'rgba(255,255,255,0.4)';
-    ctx.beginPath();ctx.arc(W/2+(i-1)*76,H*0.26,27,0,TAU);ctx.fill();
+  ctx.fillStyle='rgba(10,34,22,0.45)';ctx.fillRect(0,0,W,H);
+  // light gantry housing
+  panel(W/2-168,H*0.31-52,336,104);
+  ctx.fillStyle='#101820';roundRect(W/2-150,H*0.31-36,300,72,20);ctx.fill();
+  for(let i=0;i<3;i++){
+    const lit=i<4-n;
+    if(lit){ctx.fillStyle='rgba(230,57,70,0.35)';
+      ctx.beginPath();ctx.arc(W/2+(i-1)*92,H*0.31,44,0,TAU);ctx.fill()}
+    const g=ctx.createRadialGradient(W/2+(i-1)*92-8,H*0.31-9,3,W/2+(i-1)*92,H*0.31,30);
+    g.addColorStop(0,lit?'#ffb3ab':'#5a6b7a');g.addColorStop(1,lit?'#e63946':'#33424f');
+    ctx.fillStyle=g;ctx.beginPath();ctx.arc(W/2+(i-1)*92,H*0.31,29,0,TAU);ctx.fill();
     ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.stroke();}
+  ctx.font='900 34px system-ui';ctx.lineWidth=7;ctx.strokeStyle='#123524';
+  ctx.strokeText('🏁 READY…',W/2,H*0.31-84);ctx.fillStyle='#ffffff';ctx.fillText('🏁 READY…',W/2,H*0.31-84);
+  const pop=1+((countT%1))*0.35;
+  ctx.save();ctx.translate(W/2,H*0.57);ctx.scale(pop,pop);
   ctx.font='900 132px system-ui';ctx.lineWidth=16;ctx.strokeStyle='#123524';
-  ctx.strokeText(n,W/2,H*0.44);ctx.fillStyle='#ffd23f';ctx.fillText(n,W/2,H*0.44);
+  ctx.strokeText(n,0,0);ctx.fillStyle='#ffd23f';ctx.fillText(n,0,0);ctx.restore();
+  ctx.font='800 21px system-ui';ctx.fillStyle='#06d6a0';
+  ctx.fillText('▼ YOU are the yellow kart with the green arrow ▼',W/2,H*0.57+112);
 }
 function drawFinish(){
   const rank=playerRank(),win=rank===1;
@@ -657,32 +803,22 @@ function drawFinish(){
 /* ---------------- screenshot staging: real states ---------------- */
 const q=new URLSearchParams(location.search);
 function stage(shot){
-  reset();
-  if(shot==='start'){state='count';countT=2.4}
-  if(shot==='play'){state='race';raceT=24;timeLeft=36;
-    const s=trackLen*0.34,p=pointAt(s);
-    player.x=p.x;player.y=p.y;player.ang=p.ang;player.s=s;player.coins=17;
-    player.vx=Math.cos(p.ang)*520;player.vy=Math.sin(p.ang)*520;player.boost=1.1;
-    msg='BOOST PAD!';msgT=1.8;
-    ais.forEach((a,i)=>{a.dist=s+240-i*330;a.coins=[15,12,9][i];
-      const q2=pointAt(a.dist);a.x=q2.x-Math.sin(q2.ang)*a.off;a.y=q2.y+Math.cos(q2.ang)*a.off;a.ang=q2.ang;a.speed=500});
-    camX=player.x;camY=player.y;camInit=true;}
-  if(shot==='coins'){state='race';raceT=41;timeLeft=19;
-    const s=trackLen*0.68,p=pointAt(s);
-    player.x=p.x+40;player.y=p.y;player.ang=p.ang+0.22;player.s=s;player.coins=29;player.steer=0.7;
-    player.vx=Math.cos(p.ang)*470;player.vy=Math.sin(p.ang)*470;
-    msg='+5 BIG COIN!';msgT=1.8;
-    ais.forEach((a,i)=>{a.dist=s+180-i*300;a.coins=[27,21,16][i];
-      const q2=pointAt(a.dist);a.x=q2.x-Math.sin(q2.ang)*a.off;a.y=q2.y+Math.cos(q2.ang)*a.off;a.ang=q2.ang;a.speed=490});
-    burst(player.x+90,player.y-40,'#ffd23f',26,300);
-    camX=player.x;camY=player.y;camInit=true;}
-  if(shot==='end'){state='finish';raceT=60;timeLeft=0;player.coins=43;
-    ais.forEach((a,i)=>a.coins=[38,31,24][i]);
-    const s=trackLen*0.9,p=pointAt(s);
-    player.x=p.x;player.y=p.y;player.ang=p.ang;player.s=s;
-    ais.forEach((a,i)=>{a.dist=s-260-i*240;const q2=pointAt(a.dist);
-      a.x=q2.x-Math.sin(q2.ang)*a.off;a.y=q2.y+Math.cos(q2.ang)*a.off;a.ang=q2.ang});
-    camX=player.x;camY=player.y;camInit=true;}
+  reset();state='race';
+  const conf={play:{t:10,frac:0.30,coins:9,ai:[8,6,5],boost:1.1,magnet:4.2,msg:'🧲 COIN MAGNET!'},
+              coins:{t:11,frac:0.47,coins:13,ai:[11,9,7],double:5.5,msg:'✖2 DOUBLE COINS!'},
+              boost:{t:12,frac:0.62,coins:16,ai:[14,11,9],boost:1.3,msg:'BOOST PAD!'},
+              chase:{t:13,frac:0.80,coins:19,ai:[18,14,11],magnet:3.1,double:4.4,msg:'CONE! SPEED LOST'}}[shot]
+    ||{t:10,frac:0.3,coins:9,ai:[8,6,5],msg:''};
+  raceT=conf.t;timeLeft=60-conf.t;
+  const s=trackLen*conf.frac,p=pointAt(s);
+  player.x=p.x;player.y=p.y;player.ang=p.ang;player.s=s;player.coins=conf.coins;
+  player.vx=Math.cos(p.ang)*540;player.vy=Math.sin(p.ang)*540;
+  player.boost=conf.boost||0;player.magnet=conf.magnet||0;player.double=conf.double||0;
+  msg=conf.msg;msgT=1.8;
+  ais.forEach((a,i)=>{a.dist=s+260-i*310;a.coins=conf.ai[i];
+    const q2=pointAt(a.dist);a.x=q2.x-Math.sin(q2.ang)*a.off;a.y=q2.y+Math.cos(q2.ang)*a.off;a.ang=q2.ang;a.speed=500});
+  burst(player.x+100,player.y-50,'#ffd23f',24,300);
+  camX=player.x;camY=player.y;camInit=true;
 }
 buildTrack();scatter();placePickups();reset();
 if(q.get('shot'))stage(q.get('shot'));

@@ -1,6 +1,6 @@
 [
-  { "name": "1-start.png", "query": "?shot=start" },
-  { "name": "2-play.png", "query": "?shot=play" },
-  { "name": "3-coins.png", "query": "?shot=coins" },
-  { "name": "4-end.png", "query": "?shot=end" }
+  { "name": "1-play.png", "note": "real race t=6s, boost pad + magnet active" },
+  { "name": "2-coins.png", "note": "real race t=10s, magnet active" },
+  { "name": "3-boost.png", "note": "real race t=20s, cone hit feedback" },
+  { "name": "4-chase.png", "note": "real race t=24s, coin magnet pickup" }
 ]

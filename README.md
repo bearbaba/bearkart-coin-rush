@@ -10,8 +10,11 @@ and press ENTER (or tap) to race.
 
 You are the bear in the yellow kart. Foxy, Panda and Bunny race the same looping
 forest circuit for 60 seconds; whoever grabs the most coins wins. Small coins are
-worth 1, big star coins 5. Blue pads boost you, oil slicks spin you out, grass slows
-you down, and the rivals hunt coin lines with mild score-based rubber-banding.
+worth 1, big star coins 5. Blue pads boost you, oil slicks spin you out, traffic cones knock your speed
+away, grass slows you down, and the rivals hunt coin lines with mild
+score-based rubber-banding. Item orbs grant a coin magnet (6s) or double
+coins (8s). Every coin/item spawn is validated onto the reachable road, and
+the HUD counts only coins currently collectable on track.
 
 - Drive: ↑/W, steer ←→/A/D, brake ↓/S, M mute. Touch buttons appear on mobile.
 - Everything is drawn in code on one Canvas: spline track with kerbs and chequered
