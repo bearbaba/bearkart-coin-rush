@@ -1,6 +1,6 @@
 [
-  { "name": "1-play.png", "note": "real race t=6s, boost pad + magnet active" },
-  { "name": "2-coins.png", "note": "real race t=10s, magnet active" },
-  { "name": "3-boost.png", "note": "real race t=20s, cone hit feedback" },
-  { "name": "4-chase.png", "note": "real race t=24s, coin magnet pickup" }
+  { "name": "1-play.jpg", "note": "Desktop 1280x720, real run t=12.9s: second boost pad picked up (autopilot driving the unmodified game loop)" },
+  { "name": "2-coins.jpg", "note": "Desktop 1280x720, real run t=8s: coin magnet active, rivals on the rolling start behind" },
+  { "name": "3-cone.jpg", "note": "Desktop 1280x720, real run t=34s: cone hit feedback, live standings and minimap" },
+  { "name": "4-mobile.jpg", "note": "Phone 390x844 portrait, real run t=8s: compact HUD, touch buttons and mute button" }
 ]
